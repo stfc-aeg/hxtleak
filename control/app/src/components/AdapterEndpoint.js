@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from "axios";
 
-const DEF_API_VERSION = '0.1';
+// odin-control 2.x API URLs do not include an API version by default. Pass an api_version
+// option if the server is configured with one.
+const DEF_API_VERSION = null;
 
 export const useAdapterEndpoint = (
     adapter, endpoint_url, { api_version=DEF_API_VERSION, interval=null }
@@ -11,7 +13,8 @@ export const useAdapterEndpoint = (
     const [error, setError] = useState(null);
     const [loading, setLoading] = useState(false);
 
-    const base_url = `${endpoint_url ? endpoint_url : ""}/api/${api_version}/${adapter}`;
+    const api_prefix = api_version ? `/api/${api_version}` : "/api";
+    const base_url = `${endpoint_url ? endpoint_url : ""}${api_prefix}/${adapter}`;
 
     const handleError = useCallback((err) => {
 
@@ -19,7 +22,7 @@ export const useAdapterEndpoint = (
         if (err.response) {
             const method = err.response.config.method.toUpperCase();
             errorMsg = `${method} request failed with status ${err.response.status} : `;
-            errorMsg = errorMsg + err.response.data?.error || "";
+            errorMsg = errorMsg + (err.response.data?.error ?? "");
         }
         else if (err.request) {
             errorMsg = `Network error sending request to ${base_url}`;

@@ -20,7 +20,7 @@ const HxtleakApp = (props) => {
   const system_endpoint = useAdapterEndpoint("hxtleak/system", endpoint_url, {interval: 500});
   const event_endpoint = useAdapterEndpoint("hxtleak/event_log", endpoint_url, {});
 
-  const state = system_endpoint.data ? system_endpoint.data.system : null;
+  const state = system_endpoint.data;
 
   const setError = useErrorOutlet();
   useEffect(() => {

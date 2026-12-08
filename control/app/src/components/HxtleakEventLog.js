@@ -7,25 +7,28 @@ const HxtleakEventLog = ({ endpoint }) => {
   const interval = 1000;
 
   const [events, setEvents] = useState(
-    endpoint.data ? endpoint.data.event_log.events : []
+    endpoint.data ? endpoint.data.events : []
   );
 
   const [events_since, setEventsSince] = useState(
-    endpoint.data ? endpoint.data.event_log.events_since : ''
+    endpoint.data ? endpoint.data.events_since : ''
   );
 
   const [last_timestamp, setLastTimestamp] = useState(
-    endpoint.data ? endpoint.data.event_log.last_timestamp : ""
+    endpoint.data ? endpoint.data.last_timestamp : ""
   );
 
   const updateEvents = useCallback(() => {
 
     endpoint.put({"events_since" : last_timestamp})
     .then(result => {
-        setLastTimestamp(result.event_log.last_timestamp);
-        setEventsSince(result.event_log.events_since);
-        if (result.event_log.events.length) {
-            setEvents(old_events => [...old_events, ...result.event_log.events]);
+        if (!result) {
+            return;
+        }
+        setLastTimestamp(result.last_timestamp);
+        setEventsSince(result.events_since);
+        if (result.events.length) {
+            setEvents(old_events => [...old_events, ...result.events]);
         }
     })
     .catch(error => {
