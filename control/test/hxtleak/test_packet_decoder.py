@@ -2,9 +2,15 @@
 
 James Foster
 """
-import pytest
-from hxtleak.packet_decoder import HxtleakPacketDecoder
 import struct
+
+import pytest
+
+from hxtleak.packet_decoder import HxtleakPacketDecoder
+
+# Field values packed into the test packets
+T1_VALUE = 1
+T2_VALUE = 2
 
 
 class DecoderTestFixture(object):
@@ -12,10 +18,10 @@ class DecoderTestFixture(object):
 
     def __init__(self):
         """Initialise the packet decoder and test packets."""
-        self.good_packet = struct.pack('<HH?BH', 1, 2, 0, 3, 42405)
-        self.bad_checksum = struct.pack('<HH?BH', 1, 2, 0, 0, 42405)
-        self.bad_eop = struct.pack('<HH?BH', 1, 2, 0, 3, 0)
-        self.bad_large_packet = struct.pack('<HH?BHH', 1, 2, 0, 3, 4, 42405)
+        self.good_packet = struct.pack('<HH?BH', T1_VALUE, T2_VALUE, 0, 3, 42405)
+        self.bad_checksum = struct.pack('<HH?BH', T1_VALUE, T2_VALUE, 0, 0, 42405)
+        self.bad_eop = struct.pack('<HH?BH', T1_VALUE, T2_VALUE, 0, 3, 0)
+        self.bad_large_packet = struct.pack('<HH?BHH', T1_VALUE, T2_VALUE, 0, 3, 4, 42405)
 
         self.decoder = HxtleakPacketDecoder()
 
@@ -33,8 +39,8 @@ class TestPacketDecoder():
     def test_unpack(self, decoder_fixture):
         """Test that a packet is unpacked correctly."""
         decoder_fixture.decoder.unpack(decoder_fixture.good_packet)
-        assert decoder_fixture.decoder.t1 == 1
-        assert decoder_fixture.decoder.t2 == 2
+        assert decoder_fixture.decoder.t1 == T1_VALUE
+        assert decoder_fixture.decoder.t2 == T2_VALUE
 
     def test_packet_complete(self, decoder_fixture):
         """Test that an appropriate packet meets the requirements of a completed packet."""
@@ -65,8 +71,8 @@ class TestPacketDecoder():
         decoder_fixture.decoder.unpack(decoder_fixture.good_packet)
         decoder_dict = decoder_fixture.decoder.make_dict()
 
-        assert decoder_dict["t1"] == 1
-        assert decoder_dict["t2"] == 2
+        assert decoder_dict["t1"] == T1_VALUE
+        assert decoder_dict["t2"] == T2_VALUE
 
     def test_string_format(self, decoder_fixture):
         """Test that an unpacked packet is returned as a string."""

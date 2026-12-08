@@ -9,7 +9,6 @@ retrieved, minimising traffic and load to the client.
 Tim Nicholls, STFC Detector Systems Software Group
 """
 import logging
-
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime

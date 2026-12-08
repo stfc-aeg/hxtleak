@@ -121,6 +121,14 @@
           - python3-pip
       tags: [package,python]
 
+    - name: Install libgpiod python bindings and tools
+      ansible.builtin.package:
+        state: present
+        name:
+          - python3-libgpiod
+          - gpiod
+      tags: [package,python,gpio]
+
     - name: Install virtualenv via pip
       ansible.builtin.pip:
         name: virtualenv

@@ -7,20 +7,21 @@ information from the data packet after it has been decoded.
 James Foster, STFC Detector Systems Software Group
 """
 import logging
-import serial
 from concurrent import futures
 from datetime import datetime
 from enum import Enum
 from threading import Lock
 
+import serial
+from odin_control.adapters.base_controller import BaseController
+from odin_control.adapters.parameter_tree import ParameterTree, ParameterTreeError
 from tornado.concurrent import run_on_executor
 
-from odin.adapters.parameter_tree import ParameterTree
-
-from hxtleak.packet_decoder import HxtleakPacketDecoder
+from hxtleak.event_logger import HxtleakEventLogger
 from hxtleak.gpio import Gpio
 from hxtleak.outlet_relay import OutletRelay
-from hxtleak.event_logger import HxtleakEventLogger
+from hxtleak.packet_decoder import HxtleakPacketDecoder
+from hxtleak.util import HxtleakError
 
 
 class PacketReceiveState(Enum):
@@ -38,20 +39,37 @@ class PacketReceiveState(Enum):
         return str(self.value)
 
 
-class HxtleakController():
+class HxtleakController(BaseController):
     """Main class for the controller object."""
 
     # Thread executor used for background tasks
     executor = futures.ThreadPoolExecutor(max_workers=1)
 
-    def __init__(self, port_name, packet_recv_timeout=5.0):
+    # Default values for controller options
+    DEFAULT_PORT_NAME = '/dev/ttyACM0'
+    DEFAULT_PACKET_RECV_TIMEOUT = 5.0
+
+    def __init__(self, options):
         """Initialise the controller object.
 
-        This constructor initlialises the controller object, building a parameter tree and
-        launching a background task if enabled
+        This constructor initialises the controller object from the adapter options, building a
+        parameter tree and launching the packet receive task if the serial port can be opened.
+
+        The following options are supported:
+        - port_name: serial port the leak detector is connected to (default /dev/ttyACM0)
+        - packet_recv_timeout: time in seconds without a packet before the receive status is set
+          to timed out (default 5.0)
+
+        :param options: dictionary of adapter options
         """
-        self.port_name = port_name
-        self.packet_recv_timeout = packet_recv_timeout
+        try:
+            self.port_name = str(options.get('port_name', self.DEFAULT_PORT_NAME))
+            self.packet_recv_timeout = float(
+                options.get('packet_recv_timeout', self.DEFAULT_PACKET_RECV_TIMEOUT)
+            )
+        except ValueError as error:
+            raise HxtleakError(f"Invalid hxtleak adapter option: {error}") from error
+
         self.receive_task_enable = True
 
         # Create a lock for checking and reporting system state across threads and previous
@@ -132,25 +150,36 @@ class HxtleakController():
             self.logger.info("Launching packet receive task")
             self.receive_packets()
 
-    def get(self, path):
-        """Get the parameter tree.
+    def get(self, path, with_metadata=False):
+        """Get values from the parameter tree.
 
-        This method returns the parameter tree for use by clients via the controller adapter.
+        This method returns the parameter tree values at the specified path, for use by clients
+        via the adapter. Parameter tree errors are raised as HxtleakError so that the adapter can
+        handle all controller errors with a single error class.
 
         :param path: path to retrieve from tree
+        :param with_metadata: include parameter metadata in the response if True
+        :return: dict of parameter tree values at the specified path
         """
-        return self.param_tree.get(path)
+        try:
+            return self.param_tree.get(path, with_metadata)
+        except ParameterTreeError as error:
+            raise HxtleakError(str(error)) from error
 
     def set(self, path, data):
-        """Set parameter values.
+        """Set values in the parameter tree.
 
-        This method sets values in the parameter tree.
+        This method sets values in the parameter tree at the specified path. Parameter tree errors
+        are raised as HxtleakError so that the adapter can handle all controller errors with a
+        single error class.
 
         :param path: path to set in the tree
         :param data: data value(s) to set
         """
-        self.param_tree.set(path, data)
-        return self.param_tree.get(path)
+        try:
+            self.param_tree.set(path, data)
+        except ParameterTreeError as error:
+            raise HxtleakError(str(error)) from error
 
     def _get_time_received(self):
         """Get the last packet receive time as a string."""
@@ -163,9 +192,14 @@ class HxtleakController():
         """Clean up the controller instance.
 
         This method stops the background task, allowing the adapter state to be cleaned up
-        correctly.
+        correctly. The GPIO pins used by the controller are also released.
         """
         self.receive_task_enable = False
+
+        for gpio in (self.fault_detect, self.rs485_ro, self.rs485_di):
+            gpio.close()
+        for outlet in self.outlets:
+            outlet.close()
 
     def fault_event_detected(self, _):
         """Event callback for the fault detect GPIO pin.
@@ -202,15 +236,7 @@ class HxtleakController():
         # receive thread or by the fault detection callback.
         with self.state_lock:
 
-            # If the fault state has changed, report and store the new state
-            if self.fault_state != self.last_fault_state:
-                if self.fault_state:
-                    self.logger.warning("Fault state detected")
-                else:
-                    self.logger.info("Fault state cleared")
-                self.last_fault_state = self.fault_state
-
-            # Evaluate which conditions have triggered the change in the current fault state
+            # Evaluate the conditions which can trigger the fault state
             fault_triggers = {
                 "Leak detected" : self.decoder.leak_detected,
                 "Leak continuity" : not self.decoder.leak_continuity,
@@ -218,43 +244,53 @@ class HxtleakController():
                 "Probe 2 temp" : self.decoder.status_probe_2_temperature_fault(),
             }
 
-            # Save the last fault trigger data if not yet populated
-            if self.last_fault_triggers is None:
-                self.last_fault_triggers = fault_triggers
+            # Report changes in the fault state and conditions, then store them
+            self._report_condition(
+                "Fault", self.fault_state, self.last_fault_state,
+                fault_triggers, self.last_fault_triggers
+            )
+            self.last_fault_state = self.fault_state
+            self.last_fault_triggers = fault_triggers
 
-            # If the fault triggers have changed and the fault state is asserted, report which
-            # conditions have triggered the fault
-            if fault_triggers != self.last_fault_triggers:
-                if self.fault_state:
-                    fault_str = [key for (key, val) in fault_triggers.items() if val]
-                    self.logger.warning("Fault conditions: %s", ', '.join(fault_str))
-                self.last_fault_triggers = fault_triggers
-
-            # If the warning state has changed, report and store the new state
-            if self.warning_state != self.last_warning_state:
-                if self.warning_state:
-                    self.logger.warning("Warning state detected")
-                else:
-                    self.logger.info("Warning state cleared")
-                self.last_warning_state = self.warning_state
-
-            # Evaluate which conditions have triggered the change in the current warning state
+            # Evaluate the conditions which can trigger the warning state
             warning_triggers = {
                 "Board temp" : self.decoder.status_board_temperature_warning(),
                 "Board humidity" : self.decoder.status_board_humidity_warning(),
             }
 
-            # Save the last warning trigger data if not yet populated
-            if self.last_warning_triggers is None:
-                self.last_warning_triggers = warning_triggers
+            # Report changes in the warning state and conditions, then store them
+            self._report_condition(
+                "Warning", self.warning_state, self.last_warning_state,
+                warning_triggers, self.last_warning_triggers
+            )
+            self.last_warning_state = self.warning_state
+            self.last_warning_triggers = warning_triggers
 
-            # If the warning triggers have changed and the warning state is asserted, report which
-            # conditions have triggered the warning
-            if warning_triggers != self.last_warning_triggers:
-                if self.warning_state:
-                    warning_str = [key for (key, val) in warning_triggers.items() if val]
-                    self.logger.warning("Warning conditions: %s", ', '.join(warning_str))
-                self.last_warning_triggers = warning_triggers
+    def _report_condition(self, name, state, last_state, triggers, last_triggers):
+        """Report changes in a system condition (e.g. fault or warning) to the event log.
+
+        A change in the state of the condition is reported. If the triggers of the condition have
+        changed while the condition is asserted, the currently active triggers are reported. No
+        trigger change is reported if there are no previous triggers to compare against.
+
+        :param name: name of the condition, used in log messages
+        :param state: current state of the condition
+        :param last_state: previous state of the condition
+        :param triggers: dict of current trigger names and values
+        :param last_triggers: dict of previous trigger names and values, or None if not yet set
+        """
+        # If the state has changed, report the new state
+        if state != last_state:
+            if state:
+                self.logger.warning("%s state detected", name)
+            else:
+                self.logger.info("%s state cleared", name)
+
+        # If the triggers have changed and the state is asserted, report which conditions have
+        # triggered it
+        if last_triggers is not None and triggers != last_triggers and state:
+            active = [key for (key, val) in triggers.items() if val]
+            self.logger.warning("%s conditions: %s", name, ', '.join(active))
 
     @run_on_executor
     def receive_packets(self):

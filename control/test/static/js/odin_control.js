@@ -1,4 +1,4 @@
-const DEF_API_VERSION = '0.1';
+const DEF_API_VERSION = null;
 
 class AdapterEndpoint 
 {
@@ -6,16 +6,17 @@ class AdapterEndpoint
     {
         this.adapter = adapter;
         this.api_version = api_version;
+        this.api_prefix = api_version ? `api/${api_version}` : 'api';
     }
 
     build_url(path)
     {
-        return `api/${this.api_version}/${this.adapter}/${path}`;
+        return `${this.api_prefix}/${this.adapter}/${path}`;
     }
 
     async get_adapters()
     {
-        const url = `api/${this.api_version}/adapters`;
+        const url = `${this.api_prefix}/adapters`;
         const result = await this.get_url(url);
             return result;
     }

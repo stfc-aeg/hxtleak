@@ -70,7 +70,8 @@ class HxtleakPacketDecoder(struct.Struct):
 
         :param buffer: buffer for received raw data packet input
         """
-        return len(buffer) > 2 and buffer[-2:] == self.EOP_BYTES
+        eop_len = len(self.EOP_BYTES)
+        return len(buffer) > eop_len and buffer[-eop_len:] == self.EOP_BYTES
 
     def unpack(self, buffer):
         """Unpack the data from the buffer into the initialised values.

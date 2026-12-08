@@ -93,3 +93,11 @@ class OutletRelay():
             'state': (lambda: self.state, self.set_state),
             'enabled': (lambda: self.enabled, None)
         }
+
+    def close(self):
+        """
+        Close the outlet relay.
+
+        This method releases the GPIO pin used to control the outlet relay.
+        """
+        self.gpio.close()

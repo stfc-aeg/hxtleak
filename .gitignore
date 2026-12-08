@@ -132,3 +132,6 @@ dmypy.json
 .vscode/
 
 !firmware/*/lib
+
+# setuptools_scm generated version file
+control/src/hxtleak/_version.py

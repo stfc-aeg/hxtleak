@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=77", "setuptools_scm>=8"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hxtleak"
+description = "HEXITEC leak detector odin-control adapter"
+authors = [{name = "Tim Nicholls", email = "tim.nicholls@stfc.ac.uk"}]
+license = "Apache-2.0"
+requires-python = ">=3.9"
+dynamic = ["version"]
+dependencies = [
+    "odin-control~=2.2",
+    "pyserial",
+    "gpiod>=2.0; sys_platform == 'linux'",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+    "pytest-cov",
+    "ruff",
+    "tox",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools_scm]
+root = ".."
+version_file = "src/hxtleak/_version.py"
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
+
+[tool.coverage.run]
+omit = ["*_version*"]
+
+[tool.coverage.paths]
+source = [
+    "src/",
+    ".tox/py*/lib/python*/site-packages/",
+]
+
+[tool.coverage.report]
+omit = ["*_version*"]
+
+[tool.ruff]
+src = ["src"]
+line-length = 100
+extend-exclude = ["src/hxtleak/_version.py"]
+
+[tool.ruff.lint]
+select = [
+    "D",    # docstrings
+    "C",    # flake8-comprehensions
+    "E",    # pycodestyle errors
+    "F",    # pyflakes rules
+    "W",    # pycodestyle warnings
+    "I",    # isort
+    "PLR",  # magic values and long functions
+    "SIM",  # similarities, collapsible conditionals
+    "BLE",  # broad exception clauses
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
