@@ -162,6 +162,7 @@
         name:
           - python3
           - python3-pip
+          - python3-virtualenv
       tags: [package,python]
 
     - name: Install libgpiod python bindings and tools
@@ -171,12 +172,6 @@
           - python3-libgpiod
           - gpiod
       tags: [package,python,gpio]
-
-    - name: Install virtualenv via pip
-      ansible.builtin.pip:
-        name: virtualenv
-        state: latest
-      tags: python
 
     - name: Create hexitex software directory
       ansible.builtin.file:
