@@ -1,6 +1,7 @@
 ---
 ansible_python_interpreter: /usr/bin/python3
 timezone: Europe/London
+system_locale: en_GB.UTF-8
 hxt_group: hexitec
 hxt_user: hexiuser
 hxt_sw_dir: /hxt_sw

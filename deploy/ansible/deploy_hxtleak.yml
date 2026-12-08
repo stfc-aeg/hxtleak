@@ -35,13 +35,57 @@
       notify: Reconfigure timezone data
       tags: system
 
+    - name: Install locales package
+      ansible.builtin.package:
+        name: locales
+        state: present
+      when: system_locale is defined
+      tags: [system,locale]
+
+    - name: Enable system locale in locale.gen
+      ansible.builtin.lineinfile:
+        path: /etc/locale.gen
+        regexp: '^#?\s*{{ system_locale | regex_escape }}\s'
+        line: "{{ system_locale }} {{ system_locale.split('.')[1] }}"
+      register: locale_gen_conf
+      when: system_locale is defined
+      tags: [system,locale]
+
+    - name: List generated locales
+      ansible.builtin.command:
+        cmd: locale -a
+      register: generated_locales
+      changed_when: false
+      when: system_locale is defined
+      tags: [system,locale]
+
+    - name: Generate system locale
+      ansible.builtin.command:
+        cmd: locale-gen
+      when: >
+        system_locale is defined and (
+          locale_gen_conf.changed or
+          (system_locale | lower | replace('-', '')) not in
+          (generated_locales.stdout_lines | map('lower') | map('replace', '-', '') | list)
+        )
+      tags: [system,locale]
+
+    - name: Set system default locale
+      ansible.builtin.lineinfile:
+        path: /etc/default/locale
+        regexp: '^LANG='
+        line: "LANG={{ system_locale }}"
+        create: yes
+        mode: '0644'
+      when: system_locale is defined
+      tags: [system,locale]
+
     - name: Disabled unwanted services
       ansible.builtin.service:
         name: "{{ item }}"
         state: stopped
         enabled: false
       with_items:
-        - wpa_supplicant
         - nginx
       tags: system
 
@@ -99,7 +143,6 @@
           - bluetooth
           - netdev
           - i2c
-          - cloud9ide
           - weston-launch
           - tisdk
           - admin
