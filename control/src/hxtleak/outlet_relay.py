@@ -7,7 +7,6 @@ Tim Nicholls, STFC Detector Systems Software Group
 """
 import logging
 
-from .gpio import Gpio
 from .util import HxtleakError
 
 
@@ -31,7 +30,7 @@ class OutletRelay():
         """
         cls.logger = logger
 
-    def __init__(self, name, gpio_pin, enabled=True, state=False):
+    def __init__(self, name, gpio, enabled=True, state=False):
         """
         Initialise the outlet relay.
 
@@ -39,12 +38,12 @@ class OutletRelay():
         relay can be set.
 
         :param name: name of the outlet, used for log messages
-        :param gpio_pin: GPIO pin descriptor
+        :param gpio: GPIO pin instance configured as an output, e.g. Gpio or EmulatedGpio
         :param enabled: initial enable state (default True = enabled)
         :param state: initial outlet state (default False = off)
         """
         self.name = name
-        self.gpio = Gpio(gpio_pin, Gpio.OUT)
+        self.gpio = gpio
 
         self.enabled = enabled
         self.state = state

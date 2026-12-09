@@ -5,13 +5,12 @@ James Foster, Tim Nicholls, STFC Detector Systems Software Group
 import logging
 import os
 import pty
-import struct
 import time
 
 import pytest
 
 from hxtleak.controller import HxtleakController, PacketReceiveState
-from hxtleak.packet_decoder import HxtleakPacketDecoder, HxtleakSensorStatus
+from hxtleak.packet_decoder import HxtleakPacketDecoder, HxtleakSensorStatus, encode_packet
 from hxtleak.util import HxtleakError
 
 
@@ -24,19 +23,12 @@ def make_packet(fault=False, warning=False, sensor_status=0, bad_checksum=False)
     :param bad_checksum: corrupt the packet checksum if True
     :return packet as bytes
     """
-    body = struct.pack(
-        '<ffffffff????B',
-        30.0, 60.0, 40.0, 40.0,     # board temp/humidity, probe 1/2 temp thresholds
-        25.0, 45.0, 21.0, 22.0,     # board temp/humidity, probe 1/2 temp
-        False, True, fault, warning,  # leak detected, continuity, fault, warning
-        sensor_status
+    return encode_packet(
+        (30.0, 60.0, 40.0, 40.0),   # board temp/humidity, probe 1/2 temp thresholds
+        (25.0, 45.0, 21.0, 22.0),   # board temp/humidity, probe 1/2 temp
+        (False, True, fault, warning),  # leak detected, continuity, fault, warning
+        sensor_status=sensor_status, bad_checksum=bad_checksum
     )
-    checksum = 0
-    for byte in body:
-        checksum ^= byte
-    if bad_checksum:
-        checksum ^= 0xFF
-    return body + struct.pack('<BH', checksum, 0xA5A5)
 
 
 def wait_for(condition, timeout=3.0):

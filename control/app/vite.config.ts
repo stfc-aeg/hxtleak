@@ -13,6 +13,11 @@ export default defineConfig({
   },
   server: {
     port: 3000,
+    // Forward API requests to the hxtleak odin-control server, so the development server works
+    // without CORS when VITE_ENDPOINT_URL is not set. Set HXTLEAK_URL to use another server.
+    proxy: {
+      '/api': process.env.HXTLEAK_URL ?? 'http://localhost:8888',
+    },
   },
   test: {
     environment: 'jsdom',

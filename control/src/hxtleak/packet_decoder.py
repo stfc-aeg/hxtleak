@@ -23,6 +23,35 @@ class HxtleakSensorStatus(IntFlag):
     STATUS_PROBE_2_TEMPERATURE_FAULT = auto()
 
 
+PACKET_FORMAT = '<ffffffff????BBH'
+PACKET_BODY_FORMAT = PACKET_FORMAT[:-2]
+EOP_WORD = 0xA5A5
+
+
+def encode_packet(thresholds, readings, flags, sensor_status=0, bad_checksum=False):
+    """Encode a raw data packet in the format sent by the leak detector firmware.
+
+    :param thresholds: sequence of board temperature, board humidity, probe 1 temperature and
+                       probe 2 temperature thresholds
+    :param readings: sequence of board temperature, board humidity, probe 1 temperature and
+                     probe 2 temperature readings
+    :param flags: sequence of leak detected, leak continuity, fault and warning flags
+    :param sensor_status: sensor status bits
+    :param bad_checksum: corrupt the packet checksum if True
+    :return packet as bytes
+    """
+    body = struct.pack(
+        PACKET_BODY_FORMAT, *thresholds, *readings, *(bool(flag) for flag in flags),
+        int(sensor_status)
+    )
+    checksum = 0
+    for byte in body:
+        checksum ^= byte
+    if bad_checksum:
+        checksum ^= 0xFF
+    return body + struct.pack('<BH', checksum, EOP_WORD)
+
+
 class HxtleakPacketDecoder(struct.Struct):
     """Decoder class for received data packets."""
 
@@ -35,7 +64,7 @@ class HxtleakPacketDecoder(struct.Struct):
         The constructor uses a super init to create the structure
         for a decoded packet, as well as setting the expected values to a default.
         """
-        super().__init__('<ffffffff????BBH')
+        super().__init__(PACKET_FORMAT)
 
         self.board_temp_threshold = None
         self.board_humidity_threshold = None

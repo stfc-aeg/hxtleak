@@ -54,3 +54,63 @@ pytest
 
 The tests use a fake libgpiod implementation (see `test/conftest.py`) so can be run on a
 development machine without GPIO hardware.
+
+### Emulation mode
+
+With the `emulate = true` adapter option, the adapter runs without GPIO hardware or a leak detector
+board, so it runs on a development machine without libgpiod. GPIO pins are emulated in memory, and
+an emulated leak detector board sends packets every 500 ms through the normal packet decoding, so
+the receive status, counters, fault handling and event log all behave as on the real system. The
+emulated board follows the firmware logic:
+
+- each reading exceeds its threshold at or above it, and stays exceeded until it drops more than
+  1.0 below it;
+- warning is set when the board temperature or humidity exceeds its threshold;
+- fault is set when a leak is detected, leak continuity is lost, or either probe temperature
+  exceeds its threshold. Fault also drives the emulated fault input (P8_12), so the outlets are
+  turned off and disabled, as on the real system.
+
+To run the adapter in emulation mode with the web app development server, use two terminals:
+
+```
+cd control
+odin_control --config test/config/hxtleak_emulate.cfg
+```
+
+```
+cd control/app
+npm run dev
+```
+
+Then open http://localhost:3000. The development server forwards API requests to the adapter on
+port 8888. If that port is in use, start the adapter with `--http_port <port>` and the development
+server with `HXTLEAK_URL=http://localhost:<port> npm run dev`.
+
+The emulated board is controlled through the `emulator` subtree of the adapter's parameter tree.
+For example, to set the probe 1 temperature over its threshold:
+
+```
+curl -X PUT -H 'Content-Type: application/json' -d '{"probe_temp_1": 45}' \
+    http://localhost:8888/api/hxtleak/emulator
+```
+
+| Parameter | Default | Effect |
+|---|---|---|
+| `board_temp`, `board_humidity` | 25.0, 45.0 | warning if over threshold |
+| `probe_temp_1`, `probe_temp_2` | 21.0, 22.0 | fault if over threshold |
+| `board_temp_threshold`, `board_humidity_threshold` | 30.0, 60.0 | warning thresholds |
+| `probe_temp_1_threshold`, `probe_temp_2_threshold` | 40.0, 40.0 | fault thresholds |
+| `leak_detected` | false | fault if true |
+| `leak_continuity` | true | fault if false |
+| `transmit` | true | if false, no packets are sent, and the receive status times out after `packet_recv_timeout` (5 s) |
+| `bad_checksum` | false | if true, packets are sent with bad checksums |
+| `packet_interval` | 0.5 | seconds between packets |
+| `fault`, `warning`, `sensor_status` | | the resulting state (read-only) |
+
+Set a parameter back to its default to clear the condition. `GET /api/hxtleak/emulator` shows
+the current values. Readings and thresholds are sent as 32-bit floats, so values that aren't finite
+or are out of range (beyond about ±3.4e38) are rejected with a 400.
+
+If an error occurs while receiving packets, in emulation mode or on the real system, the receive
+status is set to `receive error` and the error is reported once in the event log. The adapter
+keeps trying to receive packets, and the status returns to `OK` when packets are received again.

@@ -7,6 +7,7 @@ information from the data packet after it has been decoded.
 James Foster, STFC Detector Systems Software Group
 """
 import logging
+import time
 from concurrent import futures
 from datetime import datetime
 from enum import Enum
@@ -17,8 +18,8 @@ from odin_control.adapters.base_controller import BaseController
 from odin_control.adapters.parameter_tree import ParameterTree, ParameterTreeError
 from tornado.concurrent import run_on_executor
 
+from hxtleak.emulator import EmulatedGpio, HxtleakEmulator
 from hxtleak.event_logger import HxtleakEventLogger
-from hxtleak.gpio import Gpio
 from hxtleak.outlet_relay import OutletRelay
 from hxtleak.packet_decoder import HxtleakPacketDecoder
 from hxtleak.util import HxtleakError
@@ -33,10 +34,30 @@ class PacketReceiveState(Enum):
     SERIAL_ERROR = "serial port error"
     INVALID_CHECKSUM = "checksum error"
     INVALID_SIZE = "invalid packet size"
+    RECEIVE_ERROR = "receive error"
 
     def __str__(self):
         """Return string representation of state enumeration."""
         return str(self.value)
+
+
+def _parse_bool(value):
+    """Parse a boolean adapter option value.
+
+    Adapter options from a configuration file are strings, so accept the usual string forms of
+    boolean values as well as booleans themselves.
+
+    :param value: option value to parse
+    :return: boolean value of the option
+    """
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in ('true', 'yes', 'on', '1'):
+        return True
+    if text in ('false', 'no', 'off', '0'):
+        return False
+    raise ValueError(f"invalid boolean value '{value}'")
 
 
 class HxtleakController(BaseController):
@@ -59,6 +80,9 @@ class HxtleakController(BaseController):
         - port_name: serial port the leak detector is connected to (default /dev/ttyACM0)
         - packet_recv_timeout: time in seconds without a packet before the receive status is set
           to timed out (default 5.0)
+        - emulate: emulate the GPIO pins and leak detector board instead of using the hardware,
+          for development and testing (default false). The emulated board state can be set
+          through the emulator parameter tree, and port_name is ignored.
 
         :param options: dictionary of adapter options
         """
@@ -67,6 +91,7 @@ class HxtleakController(BaseController):
             self.packet_recv_timeout = float(
                 options.get('packet_recv_timeout', self.DEFAULT_PACKET_RECV_TIMEOUT)
             )
+            self.emulate = _parse_bool(options.get('emulate', False))
         except ValueError as error:
             raise HxtleakError(f"Invalid hxtleak adapter option: {error}") from error
 
@@ -83,6 +108,8 @@ class HxtleakController(BaseController):
         # Create a logger for system events that can be retrieved by client requests
         self.logger = HxtleakEventLogger(logging.getLogger())
         self.logger.info("System starting up")
+        if self.emulate:
+            self.logger.warning("Running in emulation mode")
 
         # Initialise the values of the parameter tree and packet information
         self.status = PacketReceiveState.UNKNOWN
@@ -97,34 +124,12 @@ class HxtleakController(BaseController):
         # Initialise the packet decoder class
         self.decoder = HxtleakPacketDecoder()
 
-        # Define the fault detect GPIO pin, add an event callback and initialise the fault state
-        # value
-        self.fault_detect = Gpio("P8_12", Gpio.IN)
-        self.fault_detect.add_event_detect(Gpio.BOTH, self.fault_event_detected)
-        self.fault_state = bool(self.fault_detect.read())
+        # Initialise the GPIO pins, outlet relays and packet source
+        self._init_hardware()
 
-        # Define the RS485 driver RO and DI GPIO pins and set both low to enable RX, disable TX
-        self.rs485_ro = Gpio("P9_23", Gpio.OUT)
-        self.rs485_di = Gpio("P9_27", Gpio.OUT)
-        self.rs485_ro.write(Gpio.LOW)
-        self.rs485_di.write(Gpio.LOW)
-
-        # Define the chiller and DAQ outlet relay controllers
-        OutletRelay.set_logger(self.logger)
-        self.chiller_outlet = OutletRelay("Chiller", "P8_14", enabled=not self.fault_state)
-        self.daq_outlet = OutletRelay("DAQ", "P8_16", enabled=not self.fault_state)
-        self.outlets = (self.chiller_outlet, self.daq_outlet)
-
-        # Initialise the serial port
-        try:
-            self.serial_input = serial.Serial(port=self.port_name, baudrate=57600, timeout=.5)
-        except serial.serialutil.SerialException:
-            self.logger.error('Failed to open serial port %s', self.port_name)
-            self.status = "No serial port"
-            self.receive_task_enable = False
-
-        # Store all information in a parameter tree
-        self.param_tree = ParameterTree({
+        # Store all information in a parameter tree, including the emulator parameters in
+        # emulation mode
+        tree = {
             'system' : {
                 'status' : (lambda: str(self.status), None),
                 'packet_info' : (lambda: self.packet_data, None),
@@ -141,12 +146,69 @@ class HxtleakController(BaseController):
             'event_log': {
                 'events': (self.logger.events, None),
             },
-        })
+        }
+        if self.emulator:
+            tree['emulator'] = self.emulator.tree()
+        self.param_tree = ParameterTree(tree)
 
         # Launch the packet receive task in the background
         if self.receive_task_enable:
             self.logger.info("Launching packet receive task")
             self.receive_packets()
+
+    def _init_hardware(self):
+        """Initialise the GPIO pins, outlet relays and packet source.
+
+        This method initialises the GPIO pins and outlet relays used by the controller, and the
+        source of leak detector packets. In emulation mode, emulated GPIO pins are used and packets
+        are received from an emulated leak detector board, which drives the fault detect pin.
+        Otherwise, the GPIO hardware and serial port are used.
+        """
+        # Use emulated GPIO pins in emulation mode. Only import the GPIO module otherwise, since
+        # it requires the libgpiod bindings, which are only available on Linux.
+        if self.emulate:
+            gpio_cls = EmulatedGpio
+        else:
+            from hxtleak.gpio import Gpio
+            gpio_cls = Gpio
+
+        # Define the fault detect GPIO pin, add an event callback and initialise the fault state
+        # value
+        self.fault_detect = gpio_cls("P8_12", gpio_cls.IN)
+        self.fault_detect.add_event_detect(gpio_cls.BOTH, self.fault_event_detected)
+        self.fault_state = bool(self.fault_detect.read())
+
+        # Define the RS485 driver RO and DI GPIO pins and set both low to enable RX, disable TX
+        self.rs485_ro = gpio_cls("P9_23", gpio_cls.OUT)
+        self.rs485_di = gpio_cls("P9_27", gpio_cls.OUT)
+        self.rs485_ro.write(gpio_cls.LOW)
+        self.rs485_di.write(gpio_cls.LOW)
+
+        # Define the chiller and DAQ outlet relay controllers
+        OutletRelay.set_logger(self.logger)
+        self.chiller_outlet = OutletRelay(
+            "Chiller", gpio_cls("P8_14", gpio_cls.OUT), enabled=not self.fault_state
+        )
+        self.daq_outlet = OutletRelay(
+            "DAQ", gpio_cls("P8_16", gpio_cls.OUT), enabled=not self.fault_state
+        )
+        self.outlets = (self.chiller_outlet, self.daq_outlet)
+
+        # In emulation mode, receive packets from an emulated leak detector board driving the
+        # fault detect pin. Otherwise, initialise the serial port.
+        self.emulator = None
+        if self.emulate:
+            self.emulator = HxtleakEmulator(self.fault_detect)
+            self.serial_input = self.emulator
+        else:
+            try:
+                self.serial_input = serial.Serial(
+                    port=self.port_name, baudrate=57600, timeout=.5
+                )
+            except serial.serialutil.SerialException:
+                self.logger.error('Failed to open serial port %s', self.port_name)
+                self.status = "No serial port"
+                self.receive_task_enable = False
 
     def get(self, path, with_metadata=False, kwargs=None):
         """Get values from the parameter tree.
@@ -207,6 +269,8 @@ class HxtleakController(BaseController):
         correctly. The GPIO pins used by the controller are also released.
         """
         self.receive_task_enable = False
+        if self.emulator:
+            self.emulator.close()
 
         for gpio in (self.fault_detect, self.rs485_ro, self.rs485_di):
             gpio.close()
@@ -304,70 +368,100 @@ class HxtleakController(BaseController):
             active = [key for (key, val) in triggers.items() if val]
             self.logger.warning("%s conditions: %s", name, ', '.join(active))
 
+    # Time in seconds to wait after an error in the packet receive task before retrying
+    RECEIVE_ERROR_RETRY_DELAY = 0.5
+
     @run_on_executor
     def receive_packets(self):
         """Run the main packet receiver task.
 
-        This method reads data from the serial input and uses the packet decoder class to
-        parse the data. The values in the parameter tree are updated with the appropriate
-        information.
+        This method repeatedly reads and handles data from the serial input until the task is
+        disabled. An exception raised while receiving data is reported in the event log and sets
+        the receive error status, and the task then continues after a short delay, so that a
+        transient error does not stop packet reception.
         """
         # Initialise the decoder maximum size and serial input buffer
         maxsize = self.decoder.size * 2
         input_buf = bytearray()
+        last_error = None
 
         # Loop while this task is enabled
         while self.receive_task_enable:
+            try:
+                input_buf = self._receive_step(input_buf, maxsize)
+                last_error = None
+            except Exception as error:
+                # Report each new error once, with a traceback in the server log, then retry
+                if str(error) != last_error:
+                    logging.exception("Error in packet receive task")
+                    self.logger.error("Packet receive error: %s", error)
+                    last_error = str(error)
+                self.status = PacketReceiveState.RECEIVE_ERROR
+                input_buf = bytearray()
+                time.sleep(self.RECEIVE_ERROR_RETRY_DELAY)
 
-            # Append any available data to the input buffer
-            input_buf.extend(self.serial_input.read(maxsize))
+    def _receive_step(self, input_buf, maxsize):
+        """Read and handle data from the serial input.
 
-            # If the input buffer terminates in an end of packet marker, process accordingly
-            if self.decoder.packet_complete(input_buf):
+        This method reads any available data from the serial input into the input buffer and uses
+        the packet decoder class to parse a complete packet. The values in the parameter tree are
+        updated with the appropriate information, and the receive timeout is checked.
 
-                # Record time that packet was received
-                self.time_received = datetime.now()
+        :param input_buf: bytearray of data received since the last complete packet
+        :param maxsize: maximum number of bytes to read from the serial input
+        :return: updated input buffer
+        """
+        # Append any available data to the input buffer
+        input_buf.extend(self.serial_input.read(maxsize))
 
-                # Unpack a packet from the input buffer if enough data received
-                if len(input_buf) >= self.decoder.size:
+        # If the input buffer terminates in an end of packet marker, process accordingly
+        if self.decoder.packet_complete(input_buf):
 
-                    self.decoder.unpack(input_buf[-(self.decoder.size):])
+            # Record time that packet was received
+            self.time_received = datetime.now()
 
-                    # Verify that the transmitted packet checksum is correct
-                    if self.decoder.verify_checksum(input_buf[-(self.decoder.size):]):
-                        if self.status != PacketReceiveState.OK:
-                            self.logger.info("Packet received OK")
-                        self.status = PacketReceiveState.OK
-                        self.packet_data = self.decoder.as_dict()
-                        self.warning_state = self.packet_data["warning"]
-                        self.good_packet_counter += 1
-                    else:
-                        self.logger.warning(
-                            "Received packet with bad checksum 0x%X", self.decoder.checksum
-                        )
-                        self.status = PacketReceiveState.INVALID_CHECKSUM
-                        self.bad_packet_counter += 1
+            # Unpack a packet from the input buffer if enough data received
+            if len(input_buf) >= self.decoder.size:
 
-                # Otherwise handle an invalid sized packet
+                self.decoder.unpack(input_buf[-(self.decoder.size):])
+
+                # Verify that the transmitted packet checksum is correct
+                if self.decoder.verify_checksum(input_buf[-(self.decoder.size):]):
+                    if self.status != PacketReceiveState.OK:
+                        self.logger.info("Packet received OK")
+                    self.status = PacketReceiveState.OK
+                    self.packet_data = self.decoder.as_dict()
+                    self.warning_state = self.packet_data["warning"]
+                    self.good_packet_counter += 1
                 else:
-                    self.status = PacketReceiveState.INVALID_SIZE
                     self.logger.warning(
-                        "Received incorrectly size packet with length %d : %s",
-                        len(input_buf), ' '.join([hex(val) for val in input_buf])
+                        "Received packet with bad checksum 0x%X", self.decoder.checksum
                     )
+                    self.status = PacketReceiveState.INVALID_CHECKSUM
                     self.bad_packet_counter += 1
 
-                # Reset the data bytearray
-                input_buf = bytearray()
-
-            # Check if the packet receive timeout has been received and set status if so
+            # Otherwise handle an invalid sized packet
             else:
+                self.status = PacketReceiveState.INVALID_SIZE
+                self.logger.warning(
+                    "Received incorrectly size packet with length %d : %s",
+                    len(input_buf), ' '.join([hex(val) for val in input_buf])
+                )
+                self.bad_packet_counter += 1
 
-                recv_delta = (datetime.now() - self.time_received).total_seconds()
-                if recv_delta > self.packet_recv_timeout:
-                    if self.status != PacketReceiveState.TIMEOUT:
-                        self.logger.warning("Packet receive timed out")
-                    self.status = PacketReceiveState.TIMEOUT
+            # Reset the data bytearray
+            input_buf = bytearray()
 
-            # Check and log the state of the system
-            self.report_system_state()
+        # Check if the packet receive timeout has been received and set status if so
+        else:
+
+            recv_delta = (datetime.now() - self.time_received).total_seconds()
+            if recv_delta > self.packet_recv_timeout:
+                if self.status != PacketReceiveState.TIMEOUT:
+                    self.logger.warning("Packet receive timed out")
+                self.status = PacketReceiveState.TIMEOUT
+
+        # Check and log the state of the system
+        self.report_system_state()
+
+        return input_buf

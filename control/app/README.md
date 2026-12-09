@@ -11,14 +11,25 @@ Install the dependencies:
 npm install
 ```
 
-Run the development server, pointing it at a running hxtleak odin-control server. That server must
-have CORS enabled (`enable_cors = true`), because the development server runs on a different port:
+Run the development server, then open http://localhost:3000:
 
 ```
-VITE_ENDPOINT_URL=http://<host>:8888 npm run dev
+npm run dev
 ```
 
-Then open http://localhost:3000.
+The development server forwards API requests (`/api/...`) to the hxtleak odin-control server at
+http://localhost:8888, so no CORS setup is needed. To use a server elsewhere, set `HXTLEAK_URL`:
+
+```
+HXTLEAK_URL=http://<host>:<port> npm run dev
+```
+
+Alternatively, `VITE_ENDPOINT_URL=http://<host>:<port>` makes the app send requests to that server
+directly, which must then have CORS enabled (`enable_cors = true`).
+
+To test the app end to end without the leak detector hardware, run the adapter in emulation mode
+(`odin_control --config test/config/hxtleak_emulate.cfg` in `control`). The emulated conditions are
+set through the adapter's `emulator` parameters: see "Emulation mode" in the top-level README.
 
 ## Testing
 
