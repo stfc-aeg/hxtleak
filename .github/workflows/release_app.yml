@@ -17,7 +17,7 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [20.x]
+        node-version: [22.x]
 
     steps:
       - name: Checkout repo
@@ -28,6 +28,8 @@ jobs:
           node-version: ${{ matrix.node-version }}
       - name: Clean install app
         run: npm ci
+      - name: Test app
+        run: npm test
       - name: Build app
         run: npm run build
       - name: Create TGZ archive

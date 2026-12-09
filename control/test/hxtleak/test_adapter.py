@@ -2,6 +2,7 @@
 
 James Foster, Tim Nicholls, STFC Detector Systems Software Group
 """
+import logging
 from http import HTTPStatus
 from unittest.mock import Mock
 
@@ -25,6 +26,7 @@ def mock_request():
     """Test fixture providing a mock JSON request."""
     request = Mock()
     request.headers = {'Accept': 'application/json', 'Content-Type': 'application/json'}
+    request.query_arguments = {}
     return request
 
 
@@ -62,6 +64,37 @@ class TestHxtleakAdapter():
         assert response.data['writeable'] is False
         assert response.status_code == HTTPStatus.OK
 
+    def test_adapter_get_events_since(self, dummy_hxtleak_adapter, mock_request, caplog):
+        """Test that a timestamp query argument returns only events logged after that time."""
+        caplog.set_level(logging.INFO)
+        logger = dummy_hxtleak_adapter.controller.logger
+        logger.info("Before")
+        since = logger.events()[-1]['timestamp']
+        logger.info("After")
+
+        mock_request.query_arguments = {'timestamp': [since.encode()]}
+        response = dummy_hxtleak_adapter.get('event_log/events', mock_request)
+        assert [event['message'] for event in response.data['value']] == ["After"]
+        assert response.status_code == HTTPStatus.OK
+
+    def test_adapter_get_events_empty_timestamp(self, dummy_hxtleak_adapter, mock_request, caplog):
+        """Test that an empty timestamp query argument returns all logged events."""
+        caplog.set_level(logging.INFO)
+        logger = dummy_hxtleak_adapter.controller.logger
+        logger.info("Event")
+
+        mock_request.query_arguments = {'timestamp': [b'']}
+        response = dummy_hxtleak_adapter.get('event_log/events', mock_request)
+        assert response.data['value'] == logger.events()
+        assert response.status_code == HTTPStatus.OK
+
+    def test_adapter_get_events_bad_timestamp(self, dummy_hxtleak_adapter, mock_request):
+        """Test that an invalid timestamp query argument returns an error."""
+        mock_request.query_arguments = {'timestamp': [b'not a time']}
+        response = dummy_hxtleak_adapter.get('event_log/events', mock_request)
+        assert response.data == {'error': 'Invalid event log timestamp: not a time'}
+        assert response.status_code == HTTPStatus.BAD_REQUEST
+
     def test_adapter_get_bad_param_tree(self, dummy_hxtleak_adapter, mock_request):
         """Test that attempting to get an inappropriate value returns an error."""
         response = dummy_hxtleak_adapter.get('bad_param_tree', mock_request)
@@ -74,6 +107,14 @@ class TestHxtleakAdapter():
         response = dummy_hxtleak_adapter.put('system/outlets/chiller', mock_request)
         assert response.data == {'state': True, 'enabled': True}
         assert response.status_code == HTTPStatus.OK
+
+    def test_adapter_put_leaf_value(self, dummy_hxtleak_adapter, mock_request):
+        """Test that a value dict PUT to a leaf path sets it, as sent by odin-react switches."""
+        mock_request.body = '{"value": true}'
+        response = dummy_hxtleak_adapter.put('system/outlets/chiller/state', mock_request)
+        assert response.data == {'value': True}
+        assert response.status_code == HTTPStatus.OK
+        assert dummy_hxtleak_adapter.controller.chiller_outlet.state is True
 
     def test_adapter_put_read_only(self, dummy_hxtleak_adapter, mock_request):
         """Test that putting to a read-only value returns an error."""

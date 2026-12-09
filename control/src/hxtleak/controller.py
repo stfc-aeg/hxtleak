@@ -140,8 +140,6 @@ class HxtleakController(BaseController):
             },
             'event_log': {
                 'events': (self.logger.events, None),
-                'last_timestamp': (self.logger.last_timestamp, None),
-                'events_since': (self.logger.events_since, self.logger.set_events_since),
             },
         })
 
@@ -150,17 +148,31 @@ class HxtleakController(BaseController):
             self.logger.info("Launching packet receive task")
             self.receive_packets()
 
-    def get(self, path, with_metadata=False):
+    def get(self, path, with_metadata=False, kwargs=None):
         """Get values from the parameter tree.
 
         This method returns the parameter tree values at the specified path, for use by clients
         via the adapter. Parameter tree errors are raised as HxtleakError so that the adapter can
         handle all controller errors with a single error class.
 
+        Query arguments from the request can be passed in kwargs, as a dict of lists of values.
+        A timestamp argument on the event_log/events path returns only the events logged after
+        that time, as used by the odin-react OdinEventLog component.
+
         :param path: path to retrieve from tree
         :param with_metadata: include parameter metadata in the response if True
+        :param kwargs: dict of request query arguments, each a list of string values (optional)
         :return: dict of parameter tree values at the specified path
         """
+        kwargs = kwargs or {}
+
+        if path.strip('/') == 'event_log/events' and 'timestamp' in kwargs and not with_metadata:
+            timestamp = kwargs['timestamp'][0]
+            try:
+                return {'value': self.logger.events(timestamp)}
+            except ValueError as error:
+                raise HxtleakError(f"Invalid event log timestamp: {timestamp}") from error
+
         try:
             return self.param_tree.get(path, with_metadata)
         except ParameterTreeError as error:

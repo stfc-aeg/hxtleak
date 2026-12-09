@@ -152,6 +152,31 @@ class TestHxtleakController():
         assert status['value'] == 'unknown'
         assert status['writeable'] is False
 
+    def test_get_events_since(self, serial_fixture, caplog):
+        """Test that a timestamp kwarg on the event log path returns only later events."""
+        caplog.set_level(logging.INFO)
+        controller = serial_fixture.controller
+        controller.logger.info("Before")
+        since = controller.logger.events()[-1]['timestamp']
+        controller.logger.info("After")
+
+        events = controller.get('event_log/events', kwargs={'timestamp': [since]})['value']
+        assert [event['message'] for event in events] == ["After"]
+
+    def test_get_events_without_timestamp(self, serial_fixture, caplog):
+        """Test that the event log path without a timestamp kwarg returns all events."""
+        caplog.set_level(logging.INFO)
+        controller = serial_fixture.controller
+        controller.logger.info("Event")
+        events = controller.get('event_log/events', kwargs={'other': ['x']})['value']
+        assert events == controller.logger.events()
+        assert events[-1]['message'] == "Event"
+
+    def test_get_events_bad_timestamp(self, serial_fixture):
+        """Test that an invalid timestamp kwarg raises an HxtleakError."""
+        with pytest.raises(HxtleakError, match='Invalid event log timestamp'):
+            serial_fixture.controller.get('event_log/events', kwargs={'timestamp': ['soon']})
+
     def test_param_tree_missing_value(self, serial_fixture):
         """Test that a missing param tree value raises an HxtleakError using get function."""
         with pytest.raises(HxtleakError, match='Invalid path: missing'):
@@ -201,7 +226,6 @@ class TestHxtleakController():
         board_humidity = HxtleakSensorStatus.STATUS_BOARD_HUMIDITY_WARNING
 
         def messages():
-            controller.logger.set_events_since()
             return [event['message'] for event in controller.logger.events()]
 
         serial_fixture.ser_write(make_packet(warning=True, sensor_status=board_temp))
@@ -224,7 +248,6 @@ class TestHxtleakController():
         controller = serial_fixture.controller
 
         def messages():
-            controller.logger.set_events_since()
             return [event['message'] for event in controller.logger.events()]
 
         fake_gpio.trigger_edge('P8_12', 1)

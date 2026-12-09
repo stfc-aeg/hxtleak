@@ -1,49 +1,23 @@
-.header {
-  text-align: center;
-}
-
-.navbar-brand {
-  padding-left: 30px;
-}
-
-body {
-  padding-top: 2.0rem;
-}
-
 .hxtleak {
-  padding: 40px 15px;
+  padding: 1.5rem 15px;
 }
 
-.container-fluid > .row {
-  margin-bottom: 1.5rem!important;
+.hxtleak > .row {
+  margin-bottom: 1.5rem;
 }
 
-.status_card {
-  min-height: 100%;
+/* Make the cards in each row the same height */
+.hxtleak > .row > .col > .card {
+  height: 100%;
 }
 
-.pre-scrollable {
-  white-space: pre-wrap;
-  height: 340px;
-  min-width: 100%;
+/* Enlarge the outlet power switches */
+.outlet-switch .form-check-input {
+  width: 3em;
+  height: 1.5em;
+  margin-right: 0.5em;
 }
 
-.log-debug {
-  color: black;
-}
-
-.log-info {
-  color: green;
-}
-
-.log-warning {
-  color: orange;
-}
-
-.log-error {
-  color: red;
-}
-
-.log-critical {
-  color: red;
+.outlet-switch .form-check-label {
+  font-size: 1.25em;
 }

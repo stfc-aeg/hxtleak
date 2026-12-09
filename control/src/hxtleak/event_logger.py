@@ -27,7 +27,9 @@ class LogEvent:
 class HxtleakEventLogger():
     """Hxtleak event logger class."""
 
-    TIMESTAMP_FORMAT = "%d/%m/%y %X.%f"
+    # ISO 8601 timestamp format, which can be parsed by both datetime.fromisoformat() and
+    # the JavaScript Date constructor used by the odin-react OdinEventLog component
+    TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%S.%f"
 
     def __init__(self, logger=None, maxlen=250):
         """Intialise the event logger.
@@ -43,11 +45,8 @@ class HxtleakEventLogger():
             logger = logging.getLogger()
         self.logger = logger
 
-        # Set up the event queue and internal variables
+        # Set up the event queue
         self._deque = deque(maxlen=maxlen)
-        self._events = []
-        self._last_timestamp = None
-        self._events_since = None
 
         # Generate logging convenience methods (e.g. debug(), info(), ...) which mirror the
         # standard logger
@@ -82,78 +81,24 @@ class HxtleakEventLogger():
                 msg = msg % args
             self._deque.append(LogEvent(timestamp, level, msg))
 
-            # Update the last timestamp record in the event logger
-            self._last_timestamp = timestamp
-
-    def events(self):
+    def events(self, timestamp=None):
         """Return logged events.
 
         This method returns logged events in a dict format amenable to serialisation for use by a
-        client. The events returned are from the list populated by the most recent call to
-        set_events_since(), i.e. after a specified time
+        client. If a timestamp is specified, only events logged after that time are returned,
+        otherwise all events still in the queue are returned.
 
-        :return list of dict-formatted events since the set_events_since() timestamp
+        :param timestamp: ISO-formatted timestamp string to return events after (optional)
+        :return list of dict-formatted events
         """
+        since = datetime.fromisoformat(timestamp) if timestamp else None
+
         return [
             {
                 "timestamp": datetime.strftime(event.timestamp, self.TIMESTAMP_FORMAT),
                 "level": logging.getLevelName(event.level),
                 "message": event.message
             }
-            for event in self._events
+            for event in list(self._deque)
+            if since is None or event.timestamp > since
         ]
-
-    def last_timestamp(self):
-        """Return the last event timetamp.
-
-        This method returns the timestamp of the most recent event logged.
-
-        :return: timestamp of last event logged as ISO-formatted string
-        """
-        return datetime.strftime(
-            self._last_timestamp, self.TIMESTAMP_FORMAT
-        ) if self._last_timestamp else ''
-
-    def events_since(self):
-        """Return the currently set timestamp for retrieving events since.
-
-        This method returns the current valye of the "events since" timestamp, which is used by
-        clients to specifiy which logged events to return.
-
-        :return: current events-since timestamp as ISO-formatted string
-        """
-        return datetime.strftime(
-            self._events_since, self.TIMESTAMP_FORMAT
-        ) if self._events_since else ''
-
-    def set_events_since(self, events_since_str=None):
-        """Set the timestamp for retrieving events since.
-
-        This method sets the events since timestamp, which determines which events will be returned
-        based on the specified timestamp. If no timestamp is specified, all logged events will be
-        added to the list. The internal event list is updated by this call, which is then retreieved
-        by a subsequent call to events().
-
-        :param events_since_str: ISO-formatted string specifying timestamp to get events since
-        """
-        # Create an empty event list to populate
-        events = []
-
-        # Copy the event queue into a working list so that events aren't removed from it
-        event_list = list(self._deque)
-
-        # If a timestamp was specified, parse that and populate the event list with events logged
-        # since that timestamp. Otherwise populate the event list with all logged events still
-        # in the queue.
-        if events_since_str:
-
-            self._events_since = datetime.strptime(events_since_str, self.TIMESTAMP_FORMAT)
-
-            for index, event in enumerate(event_list):
-                if event.timestamp > self._events_since:
-                    events = event_list[index:]
-                    break
-        else:
-            events = event_list
-
-        self._events = events
