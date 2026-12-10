@@ -7,7 +7,7 @@ name = "hxtleak"
 description = "HEXITEC leak detector odin-control adapter"
 authors = [{name = "Tim Nicholls", email = "tim.nicholls@stfc.ac.uk"}]
 license = "Apache-2.0"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dynamic = ["version"]
 dependencies = [
     "odin-control~=2.2",
