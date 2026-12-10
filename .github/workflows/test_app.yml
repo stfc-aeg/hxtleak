@@ -1,0 +1,49 @@
+name: test_app
+run-name: Test and build the web app
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'control/app/**'
+      - '.github/workflows/test_app.yml'
+  pull_request:
+    paths:
+      - 'control/app/**'
+      - '.github/workflows/test_app.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: control/app
+
+jobs:
+
+  test:
+
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        # Matches the node version used to build the app in release_app.yml
+        node-version: [22.x]
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v5
+      - name: Use node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: control/app/package-lock.json
+      - name: Clean install app
+        run: npm ci
+      - name: Test app
+        run: npm test
+      - name: Type check and build app
+        run: npm run build

@@ -1,0 +1,72 @@
+name: test_control
+run-name: Lint and test the control package
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'control/src/**'
+      - 'control/test/**'
+      - 'control/pyproject.toml'
+      - '.github/workflows/test_control.yml'
+  pull_request:
+    paths:
+      - 'control/src/**'
+      - 'control/test/**'
+      - 'control/pyproject.toml'
+      - '.github/workflows/test_control.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: control
+
+jobs:
+
+  lint:
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install ruff
+        run: pip install ruff
+      - name: Lint with ruff
+        run: ruff check --output-format=github src test
+
+  test:
+
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v5
+        with:
+          # setuptools_scm derives the package version from the git tags and history
+          fetch-depth: 0
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: control/pyproject.toml
+      - name: Install package with test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[test]"
+      - name: Run tests
+        run: pytest -v --cov=hxtleak --cov-report=term-missing
