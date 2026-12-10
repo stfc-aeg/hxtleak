@@ -7,6 +7,7 @@ the target hardware.
 
 Tim Nicholls, STFC Detector Systems Software Group
 """
+import asyncio
 import enum
 import sys
 import threading
@@ -237,6 +238,25 @@ _system = FakeGpioSystem(DEFAULT_CHIPS)
 _gpiod, _gpiod_line = _make_gpiod_module(_system)
 sys.modules["gpiod"] = _gpiod
 sys.modules["gpiod.line"] = _gpiod_line
+
+
+@pytest.fixture(scope="session", autouse=True)
+def event_loop_for_executor_tasks():
+    """Provide a current asyncio event loop for controller tasks using tornado run_on_executor.
+
+    The controller launches its packet receive task with the tornado run_on_executor decorator,
+    which wraps the executor future in an asyncio future and so requires a current event loop.
+    Since Python 3.14, asyncio.get_event_loop() raises a RuntimeError if no loop is set, rather
+    than creating one. When running under odin-control, tornado sets the loop.
+
+    The loop is session-scoped since receive tasks may complete, and post their result to the
+    loop, after the test that started them has finished. The loop never needs to run.
+    """
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    yield loop
+    asyncio.set_event_loop(None)
+    loop.close()
 
 
 @pytest.fixture
