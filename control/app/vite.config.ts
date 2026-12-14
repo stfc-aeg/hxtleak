@@ -10,6 +10,24 @@ export default defineConfig({
     // The release workflow and deployment expect the built app in build/app
     outDir: 'build/app',
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        // Split vendor code from the app into separately cached chunks, keeping each chunk under
+        // the 500 kB warning limit. Most of odin-react's size is inlined base64 PNG logos.
+        manualChunks(id) {
+          if (!id.includes('/node_modules/')) {
+            return undefined;
+          }
+          if (id.includes('/node_modules/@dssg/odin-react/')) {
+            return 'odin-react';
+          }
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) {
+            return 'react';
+          }
+          return 'vendor';
+        },
+      },
+    },
   },
   server: {
     port: 3000,
