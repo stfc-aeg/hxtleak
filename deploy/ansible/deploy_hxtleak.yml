@@ -259,11 +259,12 @@
         - { path: '/tmp', mode: '1777', size: '32M' }
       tags: fstab
 
+    # u-boot finds the overlay in the kernel tree by file name. It takes effect at the next reboot.
     - name: Enable UART1 device tree overlay in boot environment
       ansible.builtin.lineinfile:
         path: /boot/uEnv.txt
-        regexp: '^#uboot_overlay_addr0'
-        line: 'uboot_overlay_addr0=/lib/firmware/BB-UART1-00A0.dtbo'
+        regexp: '^#?uboot_overlay_addr0='
+        line: 'uboot_overlay_addr0=BB-UART1-00A0.dtbo'
       tags: uart
 
     - name : Set rootfs read-only in fstab
